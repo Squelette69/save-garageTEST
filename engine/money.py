@@ -36,9 +36,10 @@ How money is stored (each part checked on a real PS5, November 2026):
   shared by both protagonists: its ledger is one running balance, so the mirror is the last entry of either of them.
   A protagonist's stats rows are found by their owner, never by their value: Lucia and Jason can hold the same amount.
 """
-import json, struct, uuid
+import functools, json, struct, uuid
 
 
+@functools.lru_cache(maxsize=None)     # a pure function of a name, called ~140,000 times over a session for a few thousand names
 def joaat(name):
     h = 0
     for c in name.encode():
@@ -603,15 +604,25 @@ def _add_row(txt, nth, v, parent_idx, item, slot, qty, equipped=False):
         txt = _append(txt, nth, key, b'%d' % val)
     txt = _append(txt, nth, K_FLAG, b'true' if equipped else b'false')
     txt = _append(txt, nth, K_ITEMS, b'%d' % ((row << 4) | 1))
+    # keep v what _inventory would now read back, so a caller adding many rows can reuse it instead of parsing the section again
+    v['guid'].append(g); v['parent'].append(parent_idx); v['item'].append(item); v['slot'].append(slot); v['qty'].append(qty)
+    v['items_n'] += 1
     return txt, row, g
 
 
-def _parent_index(txt, nth, guid):
-    """Index of a Guid in ParentGuids, appended when missing."""
-    v = _inventory(txt, nth)
+def _parent_index(txt, nth, guid, v=None):
+    """Index of a Guid in ParentGuids, appended when missing. With v (an _inventory of this very text, kept up to date by
+    _add_row) the section is not parsed again, and v takes the new entry."""
+    if v is None:
+        v = _inventory(txt, nth)
+        if guid in v['parents']:
+            return txt, v['parents'].index(guid)
+        return _append(txt, nth, K_PARENTS, b'%d' % guid), len(v['parents'])
     if guid in v['parents']:
         return txt, v['parents'].index(guid)
-    return _append(txt, nth, K_PARENTS, b'%d' % guid), len(v['parents'])
+    txt = _append(txt, nth, K_PARENTS, b'%d' % guid)
+    v['parents'].append(guid); v['used'].add(guid)
+    return txt, len(v['parents']) - 1
 
 
 def _set_account(txt, nth, kind, target):

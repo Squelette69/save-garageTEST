@@ -36,7 +36,7 @@ def h(x):
 
 
 def all_weapons():
-    return [J(sp) for sp in set(guns.ALL_RECIPES) | set(gundata.THROWN)] + [k for _, ks in gunvariants.VARIANTS.values() for k in ks]
+    return [J(sp) for sp in sorted(set(guns.ALL_RECIPES) | set(gundata.THROWN))] + [k for _, ks in gunvariants.VARIANTS.values() for k in ks]
 
 
 def rows_under(out, who, weapon):

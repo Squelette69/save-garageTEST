@@ -614,8 +614,9 @@ TESTED_ON_PS5 = {
     'masks', 'armor', 'fenced_packages', 'fenced_doubloons', 'fenced_meteorites', 'stunts_total', 'stunt_jumps', 'base_jumps',
     'knife_flights', 'under_bridges', 'challenges', 'discoverables', 'collectibles', 'collectible_cards', 'collectible_sets', 'vaults',
     'gadget_metaldetector', 'gadget_masks', 'gadget_headphones',
-    # seen on the stats screens of a fresh save with every edit (25 Nov): the focus totals, task rewards, time at 6 stars
-    'buffs_focus', 'overpowers_focus', 'earned_tasks', 'wanted_time_l6'}
+    # seen on the stats screens of a fresh save with every edit (25 Nov): the task rewards and the time at 6 stars
+    # (the focus totals, 'buffs_focus' and 'overpowers_focus', are already listed above)
+    'earned_tasks', 'wanted_time_l6'}
 EXTRA_HELP = {
     'overall_pct': 'The game shows the value you set; it is not counted again on load.',
     'challenges': 'It also changes CHALLENGES COMPLETED on the 100% checklist.',

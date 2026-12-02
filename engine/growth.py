@@ -117,7 +117,7 @@ def _checked(choice):
     for who, caps in choice.items():
         if not isinstance(caps, dict) or any(k not in CAPACITY for k in caps):
             raise fl.FeatureError('bad_request')
-        for qual, v in caps.items():
+        for v in caps.values():
             if type(v) is not int or not 0 <= v <= MAX:
                 raise fl.FeatureError('out_of_range')
         out[who] = caps

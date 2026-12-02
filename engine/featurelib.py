@@ -11,6 +11,7 @@ Keys are written as "$0x<joaat of the exact-case name>"; key() builds them from 
 """
 import json
 import os
+import re
 import struct
 import sys
 
@@ -93,18 +94,25 @@ def payload(sec_txt, sec_hash):
 # ---------------------------------------------------------------- in-place JSON scanner (compact JSON as the game writes it)
 _Q, _BS = 0x22, 0x5c
 _OPEN, _CLOSE = b'{[', b'}]'
+# The scanners below walk megabytes of JSON, so they let the regex engine jump to the next byte that matters instead of
+# looking at every byte from Python. They stop where the byte-by-byte versions did, and raise IndexError at the end of
+# a truncated document, as indexing past the end did.
+_STR_STOP = re.compile(rb'["\\]')
+_TOKEN = re.compile(rb'["{}\[\]]')
+_SCALAR_END = re.compile(rb'[,}\]]')
 
 
 def _string_end(t, i):
     i += 1
     while True:
-        c = t[i]
-        if c == _BS:
-            i += 2
-        elif c == _Q:
-            return i + 1
+        m = _STR_STOP.search(t, i)
+        if m is None:
+            raise IndexError('unterminated string')
+        j = m.start()
+        if t[j] == _BS:
+            i = j + 2
         else:
-            i += 1
+            return j + 1
 
 
 def value_end(t, i):
@@ -115,20 +123,25 @@ def value_end(t, i):
     if c in _OPEN:
         depth = 0
         while True:
+            m = _TOKEN.search(t, i)
+            if m is None:
+                raise IndexError('unterminated value')
+            i = m.start()
             c = t[i]
             if c == _Q:
                 i = _string_end(t, i)
                 continue
             if c in _OPEN:
                 depth += 1
-            elif c in _CLOSE:
+            else:
                 depth -= 1
                 if depth == 0:
                     return i + 1
             i += 1
-    j = i
-    while t[j] not in b',}]':
-        j += 1
+    m = _SCALAR_END.search(t, i)
+    if m is None:
+        raise IndexError('unterminated value')
+    j = m.start()
     if j == i:
         raise FeatureError('layout_changed')
     return j

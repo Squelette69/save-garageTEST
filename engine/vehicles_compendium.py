@@ -211,9 +211,10 @@ def _listed(t):
 def _studied_pages(st):
     """{page qualifier: value} of every studied.<q>/story000 row that is not one of the six totals."""
     tot = {fl.joaat('vehicles'), fl.joaat('animals'), fl.joaat('weapons'), 0x2b12592f, 0x8dc8c123, 0x4fa68fa3}
+    studied, story = fl.joaat(STUDIED), fl.joaat('story000')
     out = {}
-    for (b, q, o), (g, r) in st.where.items():
-        if b == fl.joaat(STUDIED) and o == fl.joaat('story000') and q not in tot:
+    for b, q, o in st.where:
+        if b == studied and o == story and q not in tot:
             out[q] = st.value(b, q)
     return out
 

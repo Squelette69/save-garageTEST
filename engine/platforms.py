@@ -48,7 +48,6 @@ is no known way to copy a save to or from a retail console, so Xbox output is th
 """
 import hashlib
 import io
-import json
 import re
 import stat
 import struct

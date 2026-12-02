@@ -517,23 +517,25 @@ def _add_history(t, nth, specs):
 
 def _add_planned(t, nth, who, wp, view):
     """Append one planned gun's rows (verified recipe, experimental recipe, or copy from the other character); returns the text."""
-    t, cidx = money._parent_index(t, nth, view['container'])
-    g = money._fresh_guid(money._inventory(t, nth))
+    v = money._inventory(t, nth)                        # parsed once; _parent_index and _add_row keep it in step with the text
+    t, cidx = money._parent_index(t, nth, view['container'], v)
+    g = money._fresh_guid(v)
     thrown = wp['thrown']
     t, _ = _append_weapon_row(t, nth, {
         G: g, P: cidx, I: wp['item'], S: UNOWNED_SLOT if thrown else OWNED_SLOT, Q: 1, F: False, DAMAGE: 0, ATTACH: M32, X73: 0,
         LOCATIONS: INVENTORY_ID[who] if thrown else 0, SOURCES: 0 if thrown else INVENTORY_ID[who],
         FAVOURITE: True, X08: True, X59: False})
+    v['items_n'] += 1                                   # the weapon row's entry in Items (its Guid g is already in v['used'])
     if thrown:                                          # the grenades or sticky bombs themselves, under the character
         ammo_h, amount = wp['ammo']
-        t, ridx = money._parent_index(t, nth, view['root'])
-        t, _, _ = money._add_row(t, nth, money._inventory(t, nth), ridx, ammo_h, AMMO_SLOT, amount)
+        t, ridx = money._parent_index(t, nth, view['root'], v)
+        t, _, _ = money._add_row(t, nth, v, ridx, ammo_h, AMMO_SLOT, amount)
         return t
     node_guids = []
     for pidx, item_h, slot_h, qty, eq in wp['tree']:
         parent_guid = g if pidx < 0 else node_guids[pidx]
-        t, pi = money._parent_index(t, nth, parent_guid)
-        t, _, ng = money._add_row(t, nth, money._inventory(t, nth), pi, item_h, slot_h, qty, equipped=eq)
+        t, pi = money._parent_index(t, nth, parent_guid, v)
+        t, _, ng = money._add_row(t, nth, v, pi, item_h, slot_h, qty, equipped=eq)
         node_guids.append(ng)
     return t
 
@@ -872,9 +874,10 @@ def _extend(b, extra):
     t2 = t
     for who, (view, plan) in plans.items():
         nth = NTH[who]
+        v = money._inventory(t2, nth)                   # parsed once for this character; the two helpers keep it in step with t2
         for parent_guid, item, slot, _ in plan['rows']:
-            t2, pi = money._parent_index(t2, nth, parent_guid)
-            t2, _, _ = money._add_row(t2, nth, money._inventory(t2, nth), pi, item, slot, 1, equipped=False)
+            t2, pi = money._parent_index(t2, nth, parent_guid, v)
+            t2, _, _ = money._add_row(t2, nth, v, pi, item, slot, 1, equipped=False)
     top2, invs2 = _inventories(t2)
     if len(invs2) != len(invs) or {k: v for k, v in top2.items() if k != K_INVS} != {k: v for k, v in top.items() if k != K_INVS}:
         raise fl.FeatureError('verify_failed')

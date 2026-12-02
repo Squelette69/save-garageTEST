@@ -100,6 +100,7 @@ KENTON (read)
 RISK: medium for the proven writes (world pickups marked found stop spawning; card and watch items are not added),
 high for the experimental ones. Keep the backup.
 """
+import functools
 import featurelib as fl
 import checklist
 
@@ -367,12 +368,13 @@ def _universe(cat, tabs=None):
     raise fl.FeatureError('unknown_category')
 
 
+@functools.lru_cache(maxsize=None)     # built from module constants only; callers must treat the sets as read-only
 def _known_sets():
     u = (set(HOOPS) | set(AHOL) | set(FLAMINGOS.values()) | set(MAGAZINES.values()) | set(MAGAZINE_UNNAMED.values()) |
          set(MAGAZINE_PROBABLE) | set(BOOKSWAPS.values()) | set(WATCHES.values()) | set(MAGSTYLES.values()) |
          set(WYMAN.values()) | set(SCAN146) | set(KENTON_TREASURES))
     i = set(CARDS) | set(DOUBLOONS_OCIO) | set(GOLD_DOUBLOONS) | set(INF303)
-    return u, i
+    return frozenset(u), frozenset(i)
 
 
 def read(b):
@@ -420,7 +422,8 @@ def read(b):
         {'names': 'pinkflamingoslocation<NNN><a-d>', 'needed': 100})
     cat('scantargets', 'UNDERWATER DISCOVERIES + WAiNK LOCATIONS (the 146-key family)', len(SCAN146), _found(tabs, U, SCAN146), _line(st, 'waink'),
         {'underwaterLine': _line(st, 'underwater'), 'needs': 'both lines are set to 100 when all 146 are found'})
-    unk_keys = [k for k in tabs[U]['pos'] if k not in _known_sets()[0]]
+    known_u = _known_sets()[0]
+    unk_keys = [k for k in tabs[U]['pos'] if k not in known_u]
     cat('unidentified', 'UNIDENTIFIED COLLECTIBLES (112 unnamed unique keys, the playlist posters among them)', len(unk_keys),
         _found(tabs, U, unk_keys), {'label': 'UNIQUE PLAYLISTS COMPLETED', 'of': 2, 'percentRowCandidates': _unnamed_pct(st)})
     ex_u, ex_i = list(AHOL), list(GOLD_DOUBLOONS) + list(INF303)
