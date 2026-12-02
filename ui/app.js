@@ -2336,12 +2336,15 @@
   const ofChar = (file, who) => ofData(file)?.characters?.find(c => c.key === who) || null;
   // an outfit's garments can be added (the inventory read, or it holds no catalogue garment)
   const ofItemsOk = (c, o) => !(c.itemsProblem && o.garments.some(g => g.catalog));
-  // an offered outfit a character can add now: its slot is empty and its garments can be added
+  // an offered outfit a character can add into an empty slot now (drives the bulk Add all / Add these); garments can be added
   const ofCan = (c, o) => o.state === 'add' && ofItemsOk(c, o);
+  // an outfit the checkbox can pick: an empty-slot add, or a replace that overwrites the outfit its slot already holds
+  const ofPickable = (c, o) => (o.state === 'add' || o.state === 'slot_in_use') && ofItemsOk(c, o);
   const ofOpen = (file, who) => { const c = ofChar(file, who); return c && !c.problem ? c.outfits.filter(o => ofCan(c, o)) : []; };
   // the occupied outfit slots (the character's own outfits, or ones copied before), for the clear/replace controls
   const ofOccupied = (file, who) => { const c = ofChar(file, who); return c && !c.problem ? (c.outfitSlots || []).filter(sl => !sl.empty) : []; };
-  // the picked outfits that will actually be written: a plain add into an empty slot, or a replace into a slot being cleared
+  // the picked outfits that will actually be written: a plain add into an empty slot, or a replace into a slot being
+  // cleared (ticking a full slot's outfit clears it too, so the add overwrites what was there)
   const ofWritten = (file, who) => { const c = ofChar(file, who); if (!c || c.problem) return [];
     const picked = new Set(ofPicks(file, who)), clears = new Set(ofClears(file, who));
     return c.outfits.filter(o => picked.has(o.id) && ofItemsOk(c, o) && (o.state === 'add' || (o.state === 'slot_in_use' && clears.has(o.slot)))); };
@@ -2381,20 +2384,21 @@
   // catalogue's names; costume pieces no save holds as an item are counted) and what picking it does, or why it can't be.
   // replacing: this outfit is the chosen replacement for the (in-use) slot it belongs to, so it will be written there
   function ofCard(c, o, title, on, replacing) {
-    const can = ofCan(c, o), names = [], adds = [];
+    const can = ofCan(c, o), pickable = ofPickable(c, o), names = [], adds = [];
     let pieces = 0;
     for (const g of o.garments) {
-      const name = ofGarmentName(g), add = (can || replacing) && g.catalog && !g.owned;
+      const name = ofGarmentName(g), add = pickable && g.catalog && !g.owned;
       if (name) names.push(`<li${add ? ' class="add"' : ''}><span data-no-i18n>${esc(name)}</span></li>`); else pieces++;   // the name isolated, the item in the page's direction
       if (add) adds.push(g.id);
     }
     if (pieces) names.push(`<li class="of-pieces">${pieces === 1 ? '1 costume piece' : `${nf.format(pieces)} costume pieces`}</li>`);
     const note = o.state === 'has' ? 'Already in this save.'
-      : o.state === 'slot_in_use' ? (replacing ? 'Will replace the outfit in its slot.' : 'Its slot holds another outfit. Use “Your outfit slots” below to put this one in.')
+      : o.state === 'slot_in_use' ? (!pickable ? 'Its slot holds another outfit, and its wardrobe items can’t be added to this inventory.'
+        : replacing ? 'Will replace the outfit in its slot.' : 'Adding it replaces the outfit its slot holds.')
       : !can ? 'Its wardrobe items can’t be added to this inventory.'
       : adds.length === 1 ? 'Adds 1 garment to the wardrobe.' : adds.length ? `Adds ${nf.format(adds.length)} garments to the wardrobe.` : '';
-    const id = `of-${c.key}-${o.id}`, checked = (can && on) || o.state === 'has' || replacing;
-    return `<li class="of-card${checked ? ' on' : ''}${can ? '' : ' off'}"><label><input type="checkbox" id="${id}" data-of="${c.key}" data-id="${esc(o.id)}" ${checked ? 'checked' : ''} ${can ? '' : 'disabled'}
+    const id = `of-${c.key}-${o.id}`, checked = (pickable && on) || o.state === 'has';
+    return `<li class="of-card${checked ? ' on' : ''}${pickable ? '' : ' off'}"><label><input type="checkbox" id="${id}" data-of="${c.key}" data-id="${esc(o.id)}" ${checked ? 'checked' : ''} ${pickable ? '' : 'disabled'}
           aria-describedby="${id}-g${note ? ` ${id}-note` : ''}">
         <span class="txt"><span class="nm"${title ? ' data-no-i18n' : ''}>${esc(title || `Outfit ${o.number}`)}</span>
         <span class="wd-tag">${o.src === 'both' ? 'In both saves' : 'In one save only'}</span></span></label>
@@ -2465,13 +2469,21 @@
     const next = $(`[data-act="${a === 'of-none' ? 'of-these' : 'of-none'}"]:not(:disabled)`) || $(`[data-act="${a}"]:not(:disabled)`);
     next?.focus({preventScroll: true});
   }
-  // one offered outfit's box: add it to, or drop it from, the empty-slot adds (replaces are driven by the slot control)
+  // one offered outfit's box: add it, or drop it. Ticking an outfit whose slot is already full also clears that slot, so
+  // the add overwrites the outfit there (the same clear-then-add replace the slot control does); at most one a slot.
   function onOutfitBox(el) {
     const s = slotOf(S.slot);
     if (!s) return;
-    const who = el.dataset.of, cur = new Set(ofPicks(s.file, who));
-    if (el.checked) cur.add(el.dataset.id); else cur.delete(el.dataset.id);
-    ofSetDraft(s.file, who, [...cur], ofClears(s.file, who));
+    const who = el.dataset.of, c = ofChar(s.file, who), cur = new Set(ofPicks(s.file, who)), clears = new Set(ofClears(s.file, who));
+    const o = (c?.outfits || []).find(x => x.id === el.dataset.id);
+    if (el.checked) {
+      if (o) {
+        for (const x of c.outfits) if (x.slot === o.slot) cur.delete(x.id);   // at most one outfit a slot
+        if (o.state === 'slot_in_use') clears.add(o.slot);                    // overwrite the outfit the slot already holds
+      }
+      cur.add(el.dataset.id);
+    } else { cur.delete(el.dataset.id); if (o) clears.delete(o.slot); }
+    ofSetDraft(s.file, who, [...cur], [...clears]);
     wdRender(true);
     document.getElementById(el.id)?.focus({preventScroll: true});
   }
@@ -3605,12 +3617,12 @@
   // a medal line that reads done with courses below gold: Raise to gold writes them as a completed save holds them, the
   // shooting ranges' verified write; on race challenges (inferred) only to put right what 1.36 wrote
   const canRaise = l => (l?.belowGold || 0) > 0 && l.counter >= l.of && (l.confidence === 'verified' || oldSilver(l));
-  // the activities pick: 'full' for verified lines and raises, else the counter; 'full' on an inferred line, and Bret's
-  // decks, need unverified_ok
+  // the activities pick: 'full' for verified lines, raises and the separate VC pick, else the counter.
+  // 'full' on an inferred line, and Bret's decks, need unverified_ok
   // courses: the shooting-range courses picked one by one (issue #37), kept while the shooting ranges stay picked
   function actPick(lines, cur, courses) {
     const level = {};
-    for (const k of cur) { const l = lines.find(x => x.key === k) || {}; level[k] = l.confidence === 'verified' || canRaise(l) ? 'full' : 'counter'; }
+    for (const k of cur) { const l = lines.find(x => x.key === k) || {}; level[k] = k === 'vc' || l.confidence === 'verified' || canRaise(l) ? 'full' : 'counter'; }
     return {lines: [...cur], level, unverified_ok: cur.has('bret') || [...cur].some(k => level[k] === 'full' && (lines.find(x => x.key === k) || {}).confidence !== 'verified'),
             ...(courses && cur.has('shootingranges') ? {courses} : {})};
   }
@@ -3864,8 +3876,9 @@
       <details class="more-opts" data-keep="compLeft" ${S.keep.compLeft ? 'open' : ''}><summary>What’s left to play in the game</summary>${leftToPlay(s) || '<p class="note">Not available for this save.</p>'}</details>`;
   }
 
-  // ---- cheats: GTA VI's 61 story cheats (challenges.read_cheats; engine/cheatdata.py is EizoVoid's mapping from
-  // GTA-VI-61-CheatCodes-Unlocker, whose author tested the unlock on a PS5). One pick unlocks them all the way the game
+  // ---- cheats: GTA VI's 62 story cheats (challenges.read_cheats; engine/cheatdata.py holds EizoVoid's 61 from
+  // GTA-VI-61-CheatCodes-Unlocker, whose author tested the unlock on a PS5, plus Super Jump's recovered unlock ID). One
+  // pick unlocks them all the way the game
   // unlocks one ({cheats: 'all'}); the option also sets the story marker, which lets them be used before the ending
   // (story_flag, offered only while the save's marker isn't set). What the save has already isn't a change. The names
   // are the game's own, never translated; each cheat's buttons are drawn as D-pad arrows.
@@ -3884,8 +3897,8 @@
         <p class="help" id="cheat-flag-help">This also turns on a flag the game uses after the ending, so some menus meant for after the story may show early.</p></div>`;
     const card = c => `<li class="cheat"><div class="cheat-top"><span class="nm" data-no-i18n>${esc(c.name)}</span>${c.unlocked ? '<span class="done-mark">Unlocked</span>' : all ? '<span class="will">Will be unlocked</span>' : ''}</div>
       ${c.effect ? `<p class="fx">${esc(c.effect)}</p>` : ''}${dpad(c.buttons)}${c.condition ? `<p class="cond"><b>To unlock:</b> ${esc(c.condition)}</p>` : ''}</li>`;
-    return `<div class="group cheats-part"><div class="section-head"><h3>Cheat unlocks</h3>${riskTag('caution')}
-        <p>Unlocks the story cheats as if you had met each one’s condition in the game. EizoVoid tested the same edit on a PS5. ${nf.format(C.unlocked)} of ${nf.format(n)} are unlocked in this save. The game has one more, Super Jump, that can’t be unlocked here yet.</p></div>
+    return `<div class="group cheats-part"><div class="section-head"><h3>Cheat unlocks</h3>${riskTag('tested')}
+        <p>Unlocks the story cheats as if you had met each one’s condition in the game. EizoVoid tested the same edit on a PS5. ${nf.format(C.unlocked)} of ${nf.format(n)} are unlocked in this save.</p></div>
       <div class="cheat-acts"><div class="row">${act}</div>${flag}</div>
       <div class="callout">Using a cheat in the game turns off trophies and saving for the rest of that session. The game warns about this when you use one. Unlocking a cheat here doesn’t use it.</div>
       <p class="note cheat-how">To use a cheat, press up on the D-pad to take out the phone, then hold L1 and R1 and press its buttons.</p>
@@ -3905,7 +3918,7 @@
   // the cheats pick in the review list, a line for each part that changes the save (the older {trackers} pick as before)
   function cheatReview(p, C) {
     if (p?.trackers) return [{label: 'Cheat trackers', value: '', newValue: `${p.trackers === 'all' ? 'all' : p.trackers.length} completed`}];
-    const [unlock, flag] = cheatPick(p, C), known = !!(C && !C.problem && C.cheats?.length), n = known ? C.cheats.length : 61;
+    const [unlock, flag] = cheatPick(p, C), known = !!(C && !C.problem && C.cheats?.length), n = known ? C.cheats.length : 62;
     return [unlock && (p.cheats === 'all' ? {label: `Cheats: ${n} unlocked`, value: known ? C.unlocked : '', newValue: n} : {label: 'Cheats to unlock', value: '', newValue: p.cheats.length}),
       flag && {label: 'Cheats usable before the ending', value: false, newValue: true}].filter(Boolean);
   }
@@ -3977,12 +3990,18 @@
     const open = lines.filter(l => !l.done_line && l.counter < l.of && !chosen.has(l.key) && l.key !== 'bret');
     const help = l => l.key === 'shootingranges' ? 'Wins gold on every course, with the medal and unlock counters a completed save has. Scores aren’t written.'
       : l.confidence === 'verified' ? 'Marks each one played.' : l.key === 'bret' ? 'Sets the count only: deck progress isn’t in the save.' : 'Sets the checklist count; the individual results aren’t written, since no save has one played to copy.';
-    const acts = `<div class="group"><div class="section-head"><h3>Activities</h3>${open.length > 1 ? '<button class="btn small" data-act="act-line" data-value="all">Complete all</button>' : ''}<p>Races, ranges, video games, pool, mini golf, drone trials and Bret’s target decks. Prize money, rewards and trophies for them aren’t given.</p></div>
+    const vc = C.activities2.vc;
+    const vcField = vc ? `<div class="field"><div class="name"><span data-no-i18n>${esc(vc.label)}</span>
+        <span class="help">${nf.format(vc.counter)} of ${nf.format(vc.of)} races won.</span>
+        <span class="help" data-no-i18n>Reward: ${esc(vc.reward)}</span>${!vc.available ? '<span class="help">This part of the save can’t be read yet.</span>' : ''}</div>
+        <div class="inputs">${!vc.done_line && chosen.has('vc') ? '<span class="note">Will be completed. Save edits to apply it.</span> <button class="btn small" data-act="act-line-undo" data-value="vc">Undo</button>'
+          : `<button class="btn small" data-act="act-line" data-value="vc" ${!vc.available || vc.done_line ? 'disabled' : ''}>${vc.done_line ? 'Done' : 'Apply'}</button>`}</div></div>` : '';
+    const acts = `<div class="group"><div class="section-head"><h3>Activities</h3>${open.length > 1 ? '<button class="btn small" data-act="act-line" data-value="all">Complete all</button>' : ''}<p>Races, ranges, video games, pool, mini golf, drone trials and Bret’s target decks. Prize money and trophies for them aren’t given.</p></div>
       <div class="fields">${lines.map(l => `<div class="field${l.key === 'shootingranges' ? ' srfield' : ''}"><div class="name">${esc(label(l.label))}<span class="help">${nf.format(l.counter)} of ${nf.format(l.of)}. ${help(l)}${oldSilver(l) ? ' Save Garage 1.36 wrote these medals as gold; the game reads them as silver.' : ''}</span></div>
         <div class="inputs">${chosen.has(l.key) ? `<span class="note">${l.key === 'shootingranges' && d.activities2.courses ? (d.activities2.courses.length === 1 ? '1 course will get gold.' : `${nf.format(d.activities2.courses.length)} courses will get gold.`) : 'Will be completed.'} Save edits to apply it.</span> <button class="btn small" data-act="act-line-undo" data-value="${l.key}">Undo</button>`
           : canRaise(l) ? `<button class="btn small" data-act="act-line" data-value="${l.key}">Raise to gold</button>`
           : `<button class="btn small" data-act="act-line" data-value="${l.key}" ${l.counter >= l.of ? 'disabled' : ''}>${l.counter >= l.of ? 'Done' : 'Complete'}</button>`}</div>
-        ${l.key === 'shootingranges' && (l.items || []).length ? rangeCourses(s, l) : ''}</div>`).join('')}</div></div>`;
+        ${l.key === 'shootingranges' && (l.items || []).length ? rangeCourses(s, l) : ''}</div>${l.key === 'races' ? vcField : ''}`).join('')}</div></div>`;
     const h = C.hoops, ht = h.countyTotals || {};
     const hoopBox = `<div class="group"><div class="section-head"><h3>Basketball hoops</h3><p>The 100% checklist needs 90 of the game’s 100 hoops. Found ${h.found}, scored ${h.scored}. Every hoop is marked found and scored, with each county’s count (${Object.entries(ht).map(([k, v]) => `${esc(k)} ${v}`).join(', ')}, from the game’s own hoop numbers on public maps).</p></div>
       <div class="fields"><div class="field"><div class="name">Every hoop<span class="help">${h.scored} of ${h.total} scored.</span></div>
@@ -4215,7 +4234,7 @@
     if (R.problem) {
       help = (R.value != null ? `Now ${R.value}. ` : '') + (ERR['save_' + R.problem] || ERR.save_layout_changed);
       if (canForce) {
-        help += ` Experimental: Save Garage can override that and max the relationship out to ${lvl}/${lvl}. It hasn’t been tested on a PS5, so the game might reset it on load — try it only if you don’t mind that.`;
+        help += ` Save Garage can override that and max the relationship out to ${lvl}/${lvl}. Confirmed working on a PS5 — it stays unlocked until the game re-locks it (replaying the final mission locks it back in).`;
         ctl = d.relationshipForce
           ? `<span class="note">Will be maxed out to ${lvl}/${lvl}. Save edits to apply it.</span> <button class="btn small" data-act="world-undo" data-what="relationshipForce">Undo</button>`
           : `<button class="btn small" data-act="world-fill" data-what="relationshipForce">Max it out (${lvl}/${lvl})</button>`;
@@ -4224,7 +4243,7 @@
       help = `Now ${R.value}. At this point in the story the game keeps it from ${R.lowerCap} to ${R.cap}, so that is the range here. The relationship level the game shows is stored on its own and isn’t changed.`;
       ctl = worldCell({what: 'relationship', label: 'Score', min: R.lowerCap, max: R.cap, step: 1, value: d.relationship ?? R.value, init: R.value, was: String(R.value), changed: d.relationship != null});
     }
-    return `<div class="group"><div class="section-head"><h3>Jason and Lucia</h3></div><div class="fields">${worldField('Relationship', 'experimental', help, ctl)}</div></div>`;
+    return `<div class="group"><div class="section-head"><h3>Jason and Lucia</h3></div><div class="fields">${worldField('Relationship', 'tested', help, ctl)}</div></div>`;
   }
 
   function onWorld(el) {
@@ -4789,9 +4808,9 @@
         + howList([['Click Copy to other saves in the bar at the bottom of the page.'], ['Tick the saves you want, or click Pick all, then click Copy edits.'], ['Save them all in one go.']])
         + para('Each edit goes to the same thing in each save, up to what that save allows.')],
       ['cheats', 'How do I use the cheats?',
-        para('On the Completion tab, open Cheats and click Unlock all 61 cheats. Then save your edits and send the save back. The list there shows each cheat’s buttons, and an option lets you use them before the story ends.',
+        para('On the Completion tab, open Cheats and click Unlock all 62 cheats. Then save your edits and send the save back. The list there shows each cheat’s buttons, and an option lets you use them before the story ends.',
           'To use a cheat, press up on the D-pad to take out the phone, then hold L1 and R1 and press its buttons.',
-          'Using a cheat in the game turns off trophies and saving for the rest of that session. The game has one more, Super Jump, that can’t be unlocked here yet.')],
+          'Using a cheat in the game turns off trophies and saving for the rest of that session.')],
       ['zero', 'A balance of 0 can’t be edited', para('The game doesn’t store an empty balance. Get a little money in the game, save, and download again.')],
       ['ammo', 'An ammo type isn’t listed', para('Only ammo a character is carrying is listed. Pick some up in the game, save, and download again.')],
       ['spend', 'Money I added can’t be spent, or the game nearly freezes when it pays',
@@ -5054,7 +5073,7 @@
 
   const changeLabel = c => c.label || ({bank: 'Bank account', pending: 'BuckMe pending', savings: 'Family Savings', stash: 'Bed stash', cash: 'Cash'})[c.kind] || c.kind;
   // a saved save's changes (slot.changes) as the Send back step lists them: the engine names each cheat it unlocked
-  // ("Cheat unlocked: Drunk", docs/API.md), up to 61 lines, so those are one line with their count
+  // ("Cheat unlocked: Drunk", docs/API.md), up to 62 lines, so those are one line with their count
   const CHEAT_LINES = [['Cheat unlocked: ', 'Cheats unlocked'], ['Cheat tracker completed: ', 'Cheat trackers completed']];
   function sentChanges(list) {
     const out = [], group = {};
@@ -5295,7 +5314,7 @@
       cp.activities && {label: 'Meditation spots: all, as ' + (cp.activities.character === 'jason' ? 'Jason' : 'Lucia'), value: '', newValue: 'completed'},
       cp.robberies && {label: 'Robberies: ' + cp.robberies.lines.join(', '), value: '', newValue: 'fully hit'},
       cp.fencing && {label: 'Fencing: ' + cp.fencing.lines.join(', '), value: '', newValue: 'completed'},
-      cp.activities2 && {label: 'Activities: ' + cp.activities2.lines.join(', ') + (cp.activities2.courses ? ` (${cp.activities2.courses.length} shooting-range courses)` : ''), value: '', newValue: 'completed'},
+      cp.activities2 && {label: 'Activities: ' + cp.activities2.lines.map(k => k === 'vc' ? "Hit 'n' Run VC" : k).join(', ') + (cp.activities2.courses ? ` (${cp.activities2.courses.length} shooting-range courses)` : ''), value: '', newValue: 'completed'},
       cp.hoops && {label: 'Basketball hoops: all', value: '', newValue: 'scored'},
       cp.vehicles && {label: cp.vehicles.count === 'all' ? 'Vehicle compendium: every vehicle' : 'Vehicle compendium: up to 200 base models', value: '', newValue: 'discovered'},
       cp.collectibles && {label: 'Collectibles: ' + cp.collectibles.categories.join(', '), value: '', newValue: 'found'},
